@@ -10,7 +10,7 @@
 <label>RPC สำหรับอ่านรายการใหม่</label><input id="rpc" value="https://bsc-dataseed.binance.org/">
 <label>ยอดภาระยกมา (NC)</label><input id="opening" type="number" min="0" value="25000000">
 <label>Block เริ่มต้น (กำหนดโดยระบบเมื่อกดเริ่มต้น)</label><input id="checkpoint" readonly placeholder="ยังไม่ได้กำหนด">
-<label>จำนวน Block ต่อรอบ</label><input id="chunk" type="number" min="10" max="5000" value="500">
+<label>จำนวน Block ต่อรอบ</label><input id="chunk" type="number" min="1" max="5000" value="10">
 <button id="init">กำหนดจุดเริ่มต้นวันนี้</button><button id="scan">อัปเดตรายการใหม่</button><button id="stop" disabled>หยุด</button><button id="backup">สำรองข้อมูล JSON</button><button id="restore">นำเข้าข้อมูลสำรอง</button><input id="file" type="file" accept="application/json" style="display:none">
 <p id="status" class="warn">ยังไม่ได้กำหนดจุดเริ่มต้น</p></div>
 <div class="grid">
@@ -41,7 +41,7 @@ if(!data)return;const stakes=new Map(),claimed=new Set();let oldPaid=0n,newPaid=
 for(const e of events){const k=key(e);if(e.type==="stake"){if(stakes.has(k))throw Error("Stake ซ้ำ "+k);stakes.set(k,e)}
 else{if(claimed.has(k))throw Error("Claim ซ้ำ "+k);claimed.add(k);const amount=BigInt(e.amount);if(stakes.has(k))newPaid+=amount;else oldPaid+=amount}}
 let newOwed=0n;for(const [k,e] of stakes){if(claimed.has(k))continue;const bps=[50n,70n,100n][e.pkg];if(bps===undefined)throw Error("Package ผิดปกติ");const principal=BigInt(e.principal);newOwed+=principal+(principal*bps*365n/10000n)}
-const opening=BigInt(data.opening),old=opening>oldPaid?opening-oldPaid:0n,total=old+newOwed;
+const opening=ethers.parseUnits(data.opening,18),old=opening>oldPaid?opening-oldPaid:0n,total=old+newOwed;
 $("old").textContent=fmt(old)+" NC";$("new").textContent=fmt(newOwed)+" NC";$("total").textContent=fmt(total)+" NC";$("oldpaid").textContent=fmt(oldPaid)+" NC";$("newpaid").textContent=fmt(newPaid)+" NC";$("count").textContent=num(stakes.size);
 if(data.reserve!==undefined){const reserve=BigInt(data.reserve);$("reserve").textContent=fmt(reserve)+" NC";$("gap").textContent=(reserve>=total?"+":"−")+fmt(reserve>=total?reserve-total:total-reserve)+" NC"}
 $("rows").innerHTML=events.slice(-150).reverse().map(e=>"<tr><td>"+(e.type==="stake"?"Stake ใหม่":"Claim "+(stakes.has(key(e))?"ใหม่":"เก่า"))+"</td><td><code>"+e.user+"</code></td><td>"+e.id+"</td><td>"+fmt(BigInt(e.type==="stake"?e.principal:e.amount))+"</td><td>"+e.block+"</td></tr>").join("")||'<tr><td colspan="5">ยังไม่มีรายการใหม่</td></tr>';
@@ -58,17 +58,17 @@ $("init").disabled=true;try{const p=provider(),block=await p.getBlockNumber();da
 $("stop").onclick=()=>{stop=true;status("กำลังหยุดหลังจบรอบปัจจุบัน")};
 $("scan").onclick=async()=>{
 if(!data)return status("กรุณากดกำหนดจุดเริ่มต้นวันนี้ก่อน");if(busy)return;
-const chunk=Number($("chunk").value);if(!Number.isSafeInteger(chunk)||chunk<10||chunk>5000)return status("จำนวน Block ต่อรอบต้องอยู่ระหว่าง 10–5000");
+const chunk=Number($("chunk").value);if(!Number.isSafeInteger(chunk)||chunk<1||chunk>5000)return status("จำนวน Block ต่อรอบต้องอยู่ระหว่าง 1–5000");
 busy=true;stop=false;$("scan").disabled=true;$("stop").disabled=false;
 try{
 const p=provider(),head=await p.getBlockNumber(),iface=new ethers.Interface(abi),topics=[[iface.getEvent("StakedFor").topicHash,iface.getEvent("StakeClaimed").topicHash]];
-if(data.last>=head){status("ข้อมูลอัปเดตถึง Block ล่าสุดแล้ว",true);return}
+if(data.last>=head){const token=new ethers.Contract(NC,["function balanceOf(address) view returns(uint256)"],p);data.reserve=(await token.balanceOf(STAKE)).toString();save();calc();status("ข้อมูลอัปเดตถึง Block ล่าสุดแล้ว • อ่าน NC สำรองสำเร็จ",true);return}
 for(let from=data.last+1;from<=head;from+=chunk){if(stop){status("หยุดแล้ว • ข้อมูลถึง Block "+data.last+" ถูกบันทึกไว้");break}
-const to=Math.min(head,from+chunk-1);let logs;try{logs=await p.getLogs({address:STAKE,fromBlock:from,toBlock:to,topics})}catch(e){throw Error("RPC อ่าน Logs ไม่ได้ที่ Block "+from+"–"+to+": "+(e.info?.error?.message||e.message))}
+let to=Math.min(head,from+chunk-1);let logs;while(true){try{logs=await p.getLogs({address:STAKE,fromBlock:from,toBlock:to,topics});break}catch(e){const msg=e.info?.error?.message||e.error?.message||e.message||String(e);if(to>from&&(/limit exceeded|block range|too many|response size|32005/i.test(msg))){to=from+Math.floor((to-from)/2);continue}throw Error("RPC อ่าน Logs ไม่ได้ที่ Block "+from+"–"+to+": "+msg)}}
 const additions=[];for(const log of logs){const parsed=iface.parseLog(log),a=parsed.args,common={user:a.user,id:Number(a.stakeId),block:log.blockNumber,logIndex:log.index??0};
 if(parsed.name==="StakedFor")additions.push({...common,type:"stake",pkg:Number(a.pkg),principal:a.principal.toString()});
 else additions.push({...common,type:"claim",amount:(a.principal+a.reward).toString()})}
-data.events.push(...additions);data.last=to;save();status("สแกนถึง Block "+num(to)+" / "+num(head)+" • พบ Event "+data.events.length+" รายการ");}
+data.events.push(...additions);data.last=to;save();from=to-chunk+1;status("สแกนถึง Block "+num(to)+" / "+num(head)+" • พบ Event "+data.events.length+" รายการ");}
 const token=new ethers.Contract(NC,["function balanceOf(address) view returns(uint256)"],p);data.reserve=(await token.balanceOf(STAKE)).toString();save();calc();if(!stop)status("อัปเดตสำเร็จถึง Block "+num(data.last)+" • Event "+num(data.events.length)+" รายการ\nยอดยกมายังคงเป็นประมาณการ ไม่ใช่ผล Audit ย้อนหลัง",true);
 }catch(e){status("อัปเดตไม่สำเร็จ: "+(e.info?.error?.message||e.message)+"\nข้อมูลที่สแกนสำเร็จก่อนหน้ายังเก็บไว้แล้ว")}finally{busy=false;$("scan").disabled=false;$("stop").disabled=true}
 };
