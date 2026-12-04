@@ -7,11 +7,11 @@
 <h1>NC Staking Audit</h1><p>ตรวจสอบภาระจ่าย NC จาก Staking365V5 • อ่านข้อมูลอย่างเดียว • ไม่ต้องเชื่อม Wallet</p>
 <div class="panel"><b>ระบบยอดยกมา + ติดตามรายการใหม่</b><p>Staking <code>0xd1431576a8b28ed2B72212284513f336d1465AE2</code><br>NC Token <code>0xA0db9B043EA0387BA0f7480189F0392EdAA72108</code></p>
 <p class="warn">ยอดยกมา 25 ล้าน NC เป็นประมาณการที่คุณกำหนด ไม่ใช่ยอดที่ตรวจสอบย้อนหลังแล้ว และไม่รวม NC สำรองในสัญญา</p>
-<label>RPC สำหรับอ่านรายการใหม่</label><input id="rpc" value="https://bsc-dataseed.binance.org/">
+<label>RPC สำหรับอ่านรายการใหม่</label><p class="warn">RPC สาธารณะอาจปฏิเสธ eth_getLogs แม้ช่วงเพียง 1 Block หากพบ limit exceeded ต้องใช้ RPC ส่วนตัวที่รองรับ Event Logs • อย่าเผยแพร่ API Key</p><input id="rpc" value="https://bsc-dataseed.binance.org/">
 <label>ยอดภาระยกมา (NC)</label><input id="opening" type="number" min="0" value="25000000">
 <label>Block เริ่มต้น (กำหนดโดยระบบเมื่อกดเริ่มต้น)</label><input id="checkpoint" readonly placeholder="ยังไม่ได้กำหนด">
 <label>จำนวน Block ต่อรอบ</label><input id="chunk" type="number" min="1" max="5000" value="10">
-<button id="init">กำหนดจุดเริ่มต้นวันนี้</button><button id="scan">อัปเดตรายการใหม่</button><button id="stop" disabled>หยุด</button><button id="backup">สำรองข้อมูล JSON</button><button id="restore">นำเข้าข้อมูลสำรอง</button><input id="file" type="file" accept="application/json" style="display:none">
+<button id="balance">อ่านยอด NC สำรองอย่างเดียว</button><button id="init">กำหนดจุดเริ่มต้นวันนี้</button><button id="scan">อัปเดตรายการใหม่</button><button id="stop" disabled>หยุด</button><button id="backup">สำรองข้อมูล JSON</button><button id="restore">นำเข้าข้อมูลสำรอง</button><input id="file" type="file" accept="application/json" style="display:none">
 <p id="status" class="warn">ยังไม่ได้กำหนดจุดเริ่มต้น</p></div>
 <div class="grid">
 <div class="metric"><span>ภาระยกมาคงเหลือ (ประมาณการ)</span><strong id="old">—</strong></div>
@@ -48,6 +48,7 @@ $("rows").innerHTML=events.slice(-150).reverse().map(e=>"<tr><td>"+(e.type==="st
 $("checkpoint").value=data.start;
 if(oldPaid>opening)status("คำเตือน: Claim เก่าสะสมมากกว่ายอดยกมา ต้องตรวจสอบสมมติฐานยอดตั้งต้น");
 }
+$("balance").onclick=async()=>{if(!data)return status("ต้องกำหนดจุดเริ่มต้นก่อน");$("balance").disabled=true;try{const p=provider(),token=new ethers.Contract(NC,["function balanceOf(address) view returns(uint256)"],p);data.reserve=(await token.balanceOf(STAKE)).toString();save();calc();status("อ่านยอด NC สำรองปัจจุบันสำเร็จ • ยังไม่ได้สแกน Stake/Claim ใหม่",true)}catch(e){status("อ่านยอด NC สำรองไม่สำเร็จ: "+(e.info?.error?.message||e.message))}finally{$("balance").disabled=false}};
 data=load();if(data){$("opening").value=data.opening;$("checkpoint").value=data.start;try{calc();status("โหลดข้อมูลที่บันทึกไว้ • สแกนถึง Block "+data.last+" กรุณากดอัปเดต",true)}catch(e){status("ข้อมูลที่บันทึกมีปัญหา: "+e.message)}}
 function provider(){return new ethers.JsonRpcProvider($("rpc").value.trim(),56,{staticNetwork:true})}
 $("init").onclick=async()=>{
