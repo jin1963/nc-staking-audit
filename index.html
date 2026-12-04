@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NC Staking Audit | Read Only</title>
+<style>
+:root{font-family:system-ui,"Noto Sans Thai",sans-serif;color:#e9efff;background:#0b1220}*{box-sizing:border-box}body{margin:0}main{max-width:1100px;margin:auto;padding:22px}h1{margin-bottom:4px}p,small{color:#aebbd3}.panel{background:#142039;border:1px solid #2a3955;border-radius:14px;padding:18px;margin:15px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:12px}.metric{background:#1a2a46;padding:15px;border-radius:12px}.metric strong{display:block;font-size:1.35rem;margin-top:8px;overflow-wrap:anywhere}.metric span{color:#aebbd3;font-size:.9rem}label{display:block;margin:10px 0 5px}input{width:100%;background:#0c1729;border:1px solid #53617a;border-radius:8px;color:white;padding:11px}button{background:#63a4ff;color:#061326;border:0;border-radius:9px;padding:12px 18px;font-weight:700;cursor:pointer;margin:8px 8px 8px 0}button:disabled{opacity:.5;cursor:wait}table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{padding:10px;border-bottom:1px solid #2a3955;text-align:left}td.num{text-align:right}#status{white-space:pre-wrap;overflow-wrap:anywhere}.warn{color:#ffd48a}.ok{color:#a4f4b0}.scroll{overflow:auto}a{color:#9dc9ff}code{overflow-wrap:anywhere}
+</style></head><body><main>
+<h1>NC Staking Audit</h1><p>ตรวจสอบภาระจ่าย NC จาก Staking365V5 • อ่านข้อมูลอย่างเดียว • ไม่ต้องเชื่อม Wallet</p>
+<div class="panel"><b>สัญญาที่ตรวจสอบ</b><p>Staking: <code id="stakeAddress"></code><br>Token: <code id="tokenAddress"></code></p>
+<label>BNB Chain RPC (รองรับ historical logs)</label><input id="rpc" value="https://bsc-dataseed.binance.org/" />
+<label>Deploy block ของ Staking365V5 (ต้องกรอกตาม BscScan)</label><input id="fromBlock" type="number" min="1" placeholder="กรอก Deploy Block จริง"/>
+<label>จำนวน Block ต่อรอบ (ลดลงเมื่อ RPC จำกัด)</label><input id="chunk" type="number" min="100" value="2000"/>
+<button id="scan">เริ่มตรวจสอบย้อนหลัง</button><button id="stop" disabled>หยุด</button><button id="export" disabled>ส่งออก CSV</button>
+<div id="status" role="status" class="warn">ยังไม่ได้สแกน — ตัวเลขภาระจะไม่แสดงจนกว่าสแกนครบ</div></div>
+<div class="grid">
+<div class="metric"><span>จำนวน Stake ที่พบ</span><strong id="count">—</strong></div>
+<div class="metric"><span>ภาระ NC คงค้าง ณ วันครบกำหนด</span><strong id="owed">—</strong></div>
+<div class="metric"><span>NC สำรองในสัญญา</span><strong id="reserve">—</strong></div>
+<div class="metric"><span>ส่วนต่างสำรอง − ภาระ</span><strong id="gap">—</strong></div>
+<div class="metric"><span>จ่าย Claim แล้ว</span><strong id="paid">—</strong></div>
+<div class="metric"><span>ครบกำหนดแต่ยังไม่เคลม</span><strong id="matured">—</strong></div>
+</div>
+<div class="panel"><h2>กำหนดจ่ายตามเดือน</h2><div class="scroll"><table><thead><tr><th>เดือนครบกำหนด (UTC)</th><th>จำนวน Stake</th><th>NC ที่ต้องจ่าย</th></tr></thead><tbody id="months"><tr><td colspan="3">รอสแกน</td></tr></tbody></table></div></div>
+<div class="panel"><h2>รายการ Stake</h2><p>แสดง 200 รายการแรกหลังเรียงตามวันครบกำหนด • ดาวน์โหลด CSV เพื่อดูทั้งหมด</p><div class="scroll"><table><thead><tr><th>สมาชิก</th><th>Stake ID</th><th>แพ็กเกจ</th><th>Principal</th><th>ครบกำหนด UTC</th><th>ยอดจ่ายครบกำหนด</th><th>สถานะ</th></tr></thead><tbody id="lots"><tr><td colspan="7">รอสแกน</td></tr></tbody></table></div></div>
+<div class="panel warn"><b>ข้อควรระวัง</b><p>ข้อมูลนี้อ้างอิง Event StakedFor / StakeClaimed และยอด Token ณ Block ที่สแกนเสร็จ หาก RPC คืนข้อมูลไม่ครบหรือมีเหตุการณ์ที่ไม่ถูกบันทึก จะไม่สามารถยืนยันยอดได้ ต้องตรวจทานกับ stakeCount/stakeAt ของสมาชิกก่อนใช้ตัดสินใจถอนหรือเติม NC จำนวนมาก</p></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.5/dist/ethers.umd.min.js"></script>
+<script>
+(()=>{"use strict";
+const STAKE="0xd1431576a8b28ed2B72212284513f336d1465AE2";
+const NC="0xA0db9B043EA0387BA0f7480189F0392EdAA72108";
+const abi=["event StakedFor(address indexed user,uint256 indexed stakeId,uint8 pkg,uint256 principal,uint64 start,uint64 end)","event StakeClaimed(address indexed user,uint256 indexed stakeId,uint256 principal,uint256 reward)"];
+const erc=["function balanceOf(address) view returns(uint256)","function decimals() view returns(uint8)"];
+const $=id=>document.getElementById(id);$("stakeAddress").textContent=STAKE;$("tokenAddress").textContent=NC;
+let abort=false,records=[],complete=false,decimals=18;
+const fmt=v=>Number(ethers.formatUnits(v,decimals)).toLocaleString("en-US",{maximumFractionDigits:4});
+const integer=v=>v.toLocaleString("en-US");
+const date=s=>new Date(Number(s)*1000).toISOString().slice(0,10);
+const safe=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function status(s,good=false){$("status").className=good?"ok":"warn";$("status").textContent=s}
+function clear(){for(const id of ["count","owed","reserve","gap","paid","matured"])$(id).textContent="—";$("months").innerHTML='<tr><td colspan="3">กำลังสแกน</td></tr>';$("lots").innerHTML='<tr><td colspan="7">กำลังสแกน</td></tr>';$("export").disabled=true;complete=false;records=[]}
+function render(reserve,now){
+const bps=[50n,70n,100n],BPS=10000n;
+let owed=0n,paid=0n,matured=0n,months=new Map();
+for(const r of records){
+r.reward=r.principal*bps[r.pkg]*365n/BPS;r.total=r.principal+r.reward;
+if(r.claimed){paid+=r.claimedAmount??r.total;continue}
+owed+=r.total;if(r.end<=now)matured+=r.total;
+const m=date(r.end).slice(0,7);const row=months.get(m)||{count:0,sum:0n};row.count++;row.sum+=r.total;months.set(m,row)
+}
+$("count").textContent=integer(records.length);$("owed").textContent=fmt(owed)+" NC";$("reserve").textContent=fmt(reserve)+" NC";$("gap").textContent=(reserve<owed?"−":"+")+fmt(reserve<owed?owed-reserve:reserve-owed)+" NC";$("paid").textContent=fmt(paid)+" NC";$("matured").textContent=fmt(matured)+" NC";
+$("months").innerHTML=[...months].sort((a,b)=>a[0].localeCompare(b[0])).map(([m,r])=>'<tr><td>'+m+'</td><td>'+r.count+'</td><td>'+fmt(r.sum)+'</td></tr>').join("")||'<tr><td colspan="3">ไม่มีรายการคงค้าง</td></tr>';
+$("lots").innerHTML=records.slice().sort((a,b)=>Number(a.end-b.end)).slice(0,200).map(r=>'<tr><td>'+safe(r.user)+'</td><td>'+r.id+'</td><td>'+["Small","Medium","Large"][r.pkg]+'</td><td class="num">'+fmt(r.principal)+'</td><td>'+date(r.end)+'</td><td class="num">'+fmt(r.total)+'</td><td>'+(r.claimed?"Claimed":r.end<=now?"Matured":"Active")+'</td></tr>').join("")||'<tr><td colspan="7">ไม่มีรายการ</td></tr>';
+}
+$("stop").onclick=()=>{abort=true;status("กำลังหยุดหลังจบรอบปัจจุบัน")};
+$("scan").onclick=async()=>{
+if(!window.ethers){status("โหลด ethers.js ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ต");return}
+const start=Number($("fromBlock").value),chunk=Number($("chunk").value),url=$("rpc").value.trim();
+if(!Number.isSafeInteger(start)||start<1){status("กรุณากรอก Deploy Block จริงจาก BscScan");return}
+if(!Number.isSafeInteger(chunk)||chunk<100||chunk>10000){status("ช่วง Block ต้องอยู่ระหว่าง 100 ถึง 10,000");return}
+if(!/^https:\/\//.test(url)){status("RPC ต้องเป็น HTTPS");return}
+clear();abort=false;$("scan").disabled=true;$("stop").disabled=false;
+try{
+const provider=new ethers.JsonRpcProvider(url,56,{staticNetwork:true});const staking=new ethers.Contract(STAKE,abi,provider),token=new ethers.Contract(NC,erc,provider);
+const head=await provider.getBlockNumber();if(start>head)throw Error("Deploy Block มากกว่า Block ล่าสุด");
+const chain=await provider.getNetwork();if(chain.chainId!==56n)throw Error("RPC ไม่ใช่ BNB Mainnet");
+decimals=Number(await token.decimals());if(decimals<0||decimals>36)throw Error("Token decimals ผิดปกติ");
+const iface=new ethers.Interface(abi),topic0=iface.getEvent("StakedFor").topicHash,topic1=iface.getEvent("StakeClaimed").topicHash;
+const map=new Map(),claims=new Map();let logCount=0;
+for(let from=start;from<=head;from+=chunk){
+if(abort)throw Error("ผู้ใช้หยุดการสแกน: ยังไม่มีผลลัพธ์ที่ยืนยันครบ");
+const to=Math.min(head,from+chunk-1);
+const logs=await provider.getLogs({address:STAKE,fromBlock:from,toBlock:to,topics:[[topic0,topic1]]});
+for(const log of logs){
+const e=iface.parseLog(log),a=e.args,key=a.user.toLowerCase()+":"+a.stakeId.toString();logCount++;
+if(e.name==="StakedFor"){if(map.has(key))throw Error("พบ Stake ซ้ำ "+key);map.set(key,{user:a.user,id:Number(a.stakeId),pkg:Number(a.pkg),principal:a.principal,start:a.start,end:a.end,claimed:false})}
+else if(e.name==="StakeClaimed"){if(claims.has(key))throw Error("พบ Claim ซ้ำ "+key);claims.set(key,a.principal+a.reward)}
+}
+status("กำลังอ่าน Block "+integer(to)+" / "+integer(head)+"\nพบ Event "+integer(logCount)+" รายการ — ยังไม่ใช่ผลตรวจสอบครบ");
+}
+for(const [key,amount] of claims){const r=map.get(key);if(!r)throw Error("พบ Claim ที่ไม่มี Stake คู่กัน: "+key+" — Deploy Block อาจไม่ถูกต้อง");r.claimed=true;r.claimedAmount=amount}
+records=[...map.values()];const reserve=await token.balanceOf(STAKE,{blockTag:head});const b=await provider.getBlock(head);if(!b)throw Error("อ่านเวลาของ Block ไม่ได้");
+render(reserve,BigInt(b.timestamp));complete=true;$("export").disabled=false;
+status("สแกนครบตั้งแต่ Block "+integer(start)+" ถึง "+integer(head)+"\nพบ Stake "+integer(records.length)+" รายการ และ Claim "+integer(claims.size)+" รายการ\nสำรอง ณ Block "+integer(head)+" • ผลลัพธ์เป็นการคำนวณจาก Event และควรตรวจทานสถานะ Stake บนเชนอีกครั้ง",true)
+}catch(err){clear();status("สแกนไม่สำเร็จ: "+(err.shortMessage||err.message||String(err))+"\nยังไม่ควรใช้ตัวเลขเพื่อเติมหรือถอน NC")}
+finally{$("scan").disabled=false;$("stop").disabled=true}
+};
+$("export").onclick=()=>{
+if(!complete)return;const header=["user","stakeId","package","principalNC","startUTC","endUTC","rewardNC","totalNC","claimed","claimAmountNC"];const rows=records.map(r=>[r.user,r.id,["Small","Medium","Large"][r.pkg],ethers.formatUnits(r.principal,decimals),date(r.start),date(r.end),ethers.formatUnits(r.reward,decimals),ethers.formatUnits(r.total,decimals),r.claimed,ethers.formatUnits(r.claimedAmount||0n,decimals)]);
+const csv=[header,...rows].map(row=>row.map(x=>'"'+String(x).replace(/"/g,'""')+'"').join(",")).join("\r\n");const blob=new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="nc-staking-audit.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+};
+})();
+</script></body></html>
