@@ -6,9 +6,9 @@
 </style></head><body><main>
 <h1>NC Staking Audit</h1><p>ตรวจสอบภาระจ่าย NC จาก Staking365V5 • อ่านข้อมูลอย่างเดียว • ไม่ต้องเชื่อม Wallet</p>
 <div class="panel"><b>สัญญาที่ตรวจสอบ</b><p>Staking: <code id="stakeAddress"></code><br>Token: <code id="tokenAddress"></code></p>
-<label>BNB Chain RPC (รองรับ historical logs)</label><input id="rpc" value="https://bsc-rpc.publicnode.com" />
-<label>Deploy block ของ Staking365V5 (ต้องกรอกตาม BscScan)</label><input id="fromBlock" type="number" min="1" placeholder="กรอก Deploy Block จริง"/>
-<label>จำนวน Block ต่อรอบ (ลดลงเมื่อ RPC จำกัด)</label><input id="chunk" type="number" min="10" value="500"/>
+<label>BNB Chain Archive RPC URL (รองรับ historical logs)</label><input id="rpc" value="https://bsc-rpc.publicnode.com" />
+<p><small>ต้องใช้ RPC ส่วนตัวที่รองรับ Archive Logs เช่น <a href="https://solidrpc.io/docs/chains/bnb-smart-chain" target="_blank" rel="noopener">SolidRPC</a> รูปแบบ URL: <code>https://rpc.solidrpc.io/YOUR_API_KEY/evm/56</code> • อย่าเผยแพร่ API Key ให้ผู้อื่น</small></p><button id="testRpc" type="button">ทดสอบ Archive RPC</button><label>Deploy block ของ Staking365V5 (ต้องกรอกตาม BscScan)</label><input id="fromBlock" type="number" min="1" placeholder="กรอก Deploy Block จริง"/>
+<label>จำนวน Block ต่อรอบ (ลดลงเมื่อ RPC จำกัด)</label><input id="chunk" type="number" min="10" value="5000"/>
 <button id="scan">เริ่มตรวจสอบย้อนหลัง</button><button id="stop" disabled>หยุด</button><button id="export" disabled>ส่งออก CSV</button>
 <div id="status" role="status" class="warn">ยังไม่ได้สแกน — ตัวเลขภาระจะไม่แสดงจนกว่าสแกนครบ</div></div>
 <div class="grid">
@@ -37,6 +37,7 @@ const integer=v=>v.toLocaleString("en-US");
 const date=s=>new Date(Number(s)*1000).toISOString().slice(0,10);
 const safe=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function status(s,good=false){$("status").className=good?"ok":"warn";$("status").textContent=s}
+$("testRpc").onclick=async()=>{const url=$("rpc").value.trim(),start=Number($("fromBlock").value);if(!/^https:\/\//.test(url)||!Number.isSafeInteger(start)||start<1){status("กรอก Archive RPC URL และ Deploy Block ก่อนทดสอบ");return} $("testRpc").disabled=true;try{const p=new ethers.JsonRpcProvider(url,56,{staticNetwork:true});const network=await p.getNetwork();if(network.chainId!==56n)throw Error("RPC ไม่ใช่ BNB Mainnet");const logs=await p.getLogs({address:STAKE,fromBlock:start,toBlock:start+10});status("RPC ตอบกลับการอ่าน Logs เก่าที่ Block "+start+"–"+(start+10)+" สำเร็จ ("+logs.length+" logs)\nหมายเหตุ: การทดสอบผ่านยังไม่รับประกันว่าสแกนทุกช่วงได้ครบ",true)}catch(e){status("ทดสอบ Archive RPC ไม่ผ่าน: "+(e.info?.error?.message||e.error?.message||e.message||String(e)))}finally{$("testRpc").disabled=false}};
 function clear(){for(const id of ["count","owed","reserve","gap","paid","matured"])$(id).textContent="—";$("months").innerHTML='<tr><td colspan="3">กำลังสแกน</td></tr>';$("lots").innerHTML='<tr><td colspan="7">กำลังสแกน</td></tr>';$("export").disabled=true;complete=false;records=[]}
 function render(reserve,now){
 const bps=[50n,70n,100n],BPS=10000n;
