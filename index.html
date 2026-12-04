@@ -6,9 +6,9 @@
 </style></head><body><main>
 <h1>NC Staking Audit</h1><p>ตรวจสอบภาระจ่าย NC จาก Staking365V5 • อ่านข้อมูลอย่างเดียว • ไม่ต้องเชื่อม Wallet</p>
 <div class="panel"><b>สัญญาที่ตรวจสอบ</b><p>Staking: <code id="stakeAddress"></code><br>Token: <code id="tokenAddress"></code></p>
-<label>BNB Chain RPC (รองรับ historical logs)</label><input id="rpc" value="https://bsc-dataseed.binance.org/" />
+<label>BNB Chain RPC (รองรับ historical logs)</label><input id="rpc" value="https://bsc-rpc.publicnode.com" />
 <label>Deploy block ของ Staking365V5 (ต้องกรอกตาม BscScan)</label><input id="fromBlock" type="number" min="1" placeholder="กรอก Deploy Block จริง"/>
-<label>จำนวน Block ต่อรอบ (ลดลงเมื่อ RPC จำกัด)</label><input id="chunk" type="number" min="100" value="2000"/>
+<label>จำนวน Block ต่อรอบ (ลดลงเมื่อ RPC จำกัด)</label><input id="chunk" type="number" min="10" value="500"/>
 <button id="scan">เริ่มตรวจสอบย้อนหลัง</button><button id="stop" disabled>หยุด</button><button id="export" disabled>ส่งออก CSV</button>
 <div id="status" role="status" class="warn">ยังไม่ได้สแกน — ตัวเลขภาระจะไม่แสดงจนกว่าสแกนครบ</div></div>
 <div class="grid">
@@ -56,7 +56,7 @@ $("scan").onclick=async()=>{
 if(!window.ethers){status("โหลด ethers.js ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ต");return}
 const start=Number($("fromBlock").value),chunk=Number($("chunk").value),url=$("rpc").value.trim();
 if(!Number.isSafeInteger(start)||start<1){status("กรุณากรอก Deploy Block จริงจาก BscScan");return}
-if(!Number.isSafeInteger(chunk)||chunk<100||chunk>10000){status("ช่วง Block ต้องอยู่ระหว่าง 100 ถึง 10,000");return}
+if(!Number.isSafeInteger(chunk)||chunk<10||chunk>10000){status("ช่วง Block ต้องอยู่ระหว่าง 10 ถึง 10,000");return}
 if(!/^https:\/\//.test(url)){status("RPC ต้องเป็น HTTPS");return}
 clear();abort=false;$("scan").disabled=true;$("stop").disabled=false;
 try{
@@ -69,7 +69,7 @@ const map=new Map(),claims=new Map();let logCount=0;
 for(let from=start;from<=head;from+=chunk){
 if(abort)throw Error("ผู้ใช้หยุดการสแกน: ยังไม่มีผลลัพธ์ที่ยืนยันครบ");
 const to=Math.min(head,from+chunk-1);
-const logs=await provider.getLogs({address:STAKE,fromBlock:from,toBlock:to,topics:[[topic0,topic1]]});
+let logs;try{logs=await provider.getLogs({address:STAKE,fromBlock:from,toBlock:to,topics:[[topic0,topic1]]})}catch(e){throw Error("อ่าน Logs ไม่สำเร็จที่ Block "+from+"–"+to+": "+(e.info?.error?.message||e.error?.message||e.message||String(e)))}
 for(const log of logs){
 const e=iface.parseLog(log),a=e.args,key=a.user.toLowerCase()+":"+a.stakeId.toString();logCount++;
 if(e.name==="StakedFor"){if(map.has(key))throw Error("พบ Stake ซ้ำ "+key);map.set(key,{user:a.user,id:Number(a.stakeId),pkg:Number(a.pkg),principal:a.principal,start:a.start,end:a.end,claimed:false})}
@@ -78,10 +78,10 @@ else if(e.name==="StakeClaimed"){if(claims.has(key))throw Error("พบ Claim �
 status("กำลังอ่าน Block "+integer(to)+" / "+integer(head)+"\nพบ Event "+integer(logCount)+" รายการ — ยังไม่ใช่ผลตรวจสอบครบ");
 }
 for(const [key,amount] of claims){const r=map.get(key);if(!r)throw Error("พบ Claim ที่ไม่มี Stake คู่กัน: "+key+" — Deploy Block อาจไม่ถูกต้อง");r.claimed=true;r.claimedAmount=amount}
-records=[...map.values()];const reserve=await token.balanceOf(STAKE,{blockTag:head});const b=await provider.getBlock(head);if(!b)throw Error("อ่านเวลาของ Block ไม่ได้");
+records=[...map.values()];const reserve=await token.balanceOf(STAKE);const b=await provider.getBlock(head);if(!b)throw Error("อ่านเวลาของ Block ไม่ได้");
 render(reserve,BigInt(b.timestamp));complete=true;$("export").disabled=false;
 status("สแกนครบตั้งแต่ Block "+integer(start)+" ถึง "+integer(head)+"\nพบ Stake "+integer(records.length)+" รายการ และ Claim "+integer(claims.size)+" รายการ\nสำรอง ณ Block "+integer(head)+" • ผลลัพธ์เป็นการคำนวณจาก Event และควรตรวจทานสถานะ Stake บนเชนอีกครั้ง",true)
-}catch(err){clear();status("สแกนไม่สำเร็จ: "+(err.shortMessage||err.message||String(err))+"\nยังไม่ควรใช้ตัวเลขเพื่อเติมหรือถอน NC")}
+}catch(err){clear();status("สแกนไม่สำเร็จ: "+(err.info?.error?.message||err.error?.message||err.message||String(err))+"\nยังไม่ควรใช้ตัวเลขเพื่อเติมหรือถอน NC")}
 finally{$("scan").disabled=false;$("stop").disabled=true}
 };
 $("export").onclick=()=>{
